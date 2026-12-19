@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>كرة القدم – الهاتف يد تحكم</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+:root{--bg:#0b1d12;--fg:#fff;--acc:#22c55e;--card:#143a22;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+.v{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:16px}
+.v[hidden]{display:none}
+h1{margin:0;font-size:clamp(26px,5vw,44px)}
+button,input{font:inherit;border:0;border-radius:14px;padding:14px 22px;background:var(--card);color:var(--fg)}
+button.b{background:var(--acc);color:#04210f;font-weight:700}
+input{width:140px;text-align:center;font-size:26px;letter-spacing:6px;border:2px solid var(--acc)}
+.code{font-size:clamp(40px,9vw,80px);font-weight:800;letter-spacing:10px;color:var(--acc);direction:ltr}
+.row{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+.pill{background:var(--card);border-radius:30px;padding:8px 18px}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+#ov{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#000a;font-size:clamp(30px,6vw,64px);font-weight:800}
+#ov[hidden]{display:none}
+#pad{direction:ltr;flex-direction:row;justify-content:space-between;padding:0;gap:0}
+#zone{flex:1;height:100%;position:relative}
+#ring,#knob{position:absolute;border-radius:50%;display:none}
+#ring{width:130px;height:130px;border:3px solid #fff5;margin:-65px 0 0 -65px}
+#knob{width:60px;height:60px;background:#fff8;margin:-30px 0 0 -30px}
+#btns{width:46%;height:100%;position:relative}
+#btns button{position:absolute;border-radius:50%;font-weight:800;font-size:18px;padding:0;touch-action:none}
+#bS{width:110px;height:110px;right:24px;bottom:34px;background:#ef4444}
+#bP{width:90px;height:90px;right:150px;bottom:20px;background:#3b82f6}
+#bR{width:80px;height:80px;right:90px;top:26px;background:#f59e0b;color:#222}
+#st{position:absolute;top:8px;left:50%;transform:translateX(-50%);font-size:13px;opacity:.8}
+</style></head><body>
+
+<div id="menu" class="v">
+ <h1>⚽ كرة القدم</h1>
+ <p>افتح هذا الرابط على الشاشة الكبيرة وعلى هاتفك</p>
+ <div class="row"><button class="b" id="mS">🖥️ هذه هي الشاشة</button><button id="mP">📱 هذا هاتفي (يد تحكم)</button></div>
+ <p id="err" style="color:#f87171"></p>
+</div>
+
+<div id="lobby" class="v" hidden>
+ <div>امسح الرمز بالهاتف، أو اختر «هاتفي» وأدخل الأرقام</div>
+ <div class="code" id="code"></div>
+ <div id="qr" style="background:#fff;padding:8px;border-radius:10px"></div>
+ <div class="row"><span class="pill" id="s1">🔵 اللاعب 1: بانتظار الهاتف…</span><span class="pill" id="s2">🔴 اللاعب 2: ذكاء اصطناعي</span></div>
+ <button class="b" id="go">ابدأ المباراة</button>
+ <small>تجربة بلا هاتف: الأسهم/WASD، مسافة = تسديد، E = تمرير، Shift = ركض</small>
+</div>
+
+<div id="game" class="v" hidden style="padding:0"><canvas id="cv"></canvas><div id="ov" hidden><div id="ovt"></div><button class="b" id="again" hidden>مباراة جديدة</button></div></div>
+
+<div id="join" class="v" hidden>
+ <h1>أدخل رمز الشاشة</h1>
+ <input id="ci" inputmode="numeric" maxlength="4" placeholder="0000">
+ <div class="row"><button class="b" id="j1">🔵 لاعب 1</button><button class="b" id="j2" style="background:#f87171">🔴 لاعب 2</button></div>
+ <p id="jerr" style="color:#f87171"></p>
+</div>
+
+<div id="pad" class="v" hidden>
+ <div id="zone"><i id="ring"></i><i id="knob"></i></div>
+ <div id="btns"><button id="bS">تسديد</button><button id="bP">تمرير</button><button id="bR">ركض</button></div>
+ <div id="st">…</div>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const show=id=>document.querySelectorAll('.v').forEach(e=>e.hidden=e.id!=id);
+let AC,peer,links=[],up=null;
+const PFX='bkfb-';
+function bc(o){links.forEach(l=>{try{l.open&&l.send(o)}catch(e){}})}
+function hostGame(onData){
+  return new Promise((res,rej)=>{
+    const to=setTimeout(()=>rej(new Error('تعذّر الوصول إلى خادم الاتصال. افتح الصفحة من رابط GitHub Pages مباشرة في المتصفح، لا من داخل معاينة Claude')),10000);
+    const tryId=()=>{
+      const c=String(1000+Math.floor(Math.random()*9000));
+      peer=new Peer(PFX+c);
+      peer.on('open',()=>{clearTimeout(to);res(c)});
+      peer.on('error',e=>{if(e.type==='unavailable-id'){peer.destroy();tryId()}else rej(new Error('تعذّر الاتصال، تحقق من الإنترنت'))});
+      peer.on('connection',l=>{links.push(l);l.on('data',onData);l.on('close',()=>{links=links.filter(x=>x!==l)})});
+    };tryId();
+  });
+}
+function joinGame(code,onData,onClose){
+  return new Promise((res,rej)=>{
+    peer=new Peer();
+    const to=setTimeout(()=>rej(new Error('لا إجابة، تحقق من الرمز')),9000);
+    peer.on('error',e=>{clearTimeout(to);rej(new Error(e.type==='peer-unavailable'?'الرمز خاطئ أو الشاشة غير جاهزة':'تعذّر الاتصال'))});
+    peer.on('open',()=>{const l=peer.connect(PFX+code,{serialization:'json'});
+      l.on('open',()=>{clearTimeout(to);up=l;res()});l.on('data',onData);l.on('close',onClose)});
+  });
+}
+function beep(f,d){try{AC=AC||new AudioContext();const o=AC.createOscillator(),g=AC.createGain();o.frequency.value=f;g.gain.value=.07;o.connect(g);g.connect(AC.destination);o.start();o.stop(AC.currentTime+d)}catch(e){}}
+
+/* ============ الشاشة ============ */
+const W=1000,H=600,GW=170,M=40,TOP=90,PR=15,BR=7;
+let T,ball,score,time,state,ctrl,hs,pads={},seen={},keys={},code,goalT,lastT,CV,cx,hum=[null,null],msg='';
+const FORM=[[.04,.5],[.27,.25],[.27,.75],[.5,.5]];
+const now=()=>performance.now();
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+
+$('#mS').onclick=async()=>{
+  $('#err').textContent='جارٍ الاتصال…';
+  try{code=await hostGame(d=>{if(!d||(d.p!==1&&d.p!==2))return;pads[d.p]=d;seen[d.p]=now()})}catch(e){$('#err').textContent=e.message;return}
+  $('#err').textContent='';$('#code').textContent=code;show('lobby');
+  try{new QRCode($('#qr'),{text:location.href.split('#')[0]+'#'+code,width:150,height:150})}catch(e){}
+  try{navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{})}catch(e){}
+  setInterval(()=>{[1,2].forEach(p=>{const on=now()-(seen[p]||-9e9)<2500;$('#s'+p).textContent=(p==1?'🔵 اللاعب 1: ':'🔴 اللاعب 2: ')+(on?'الهاتف متصل ✔':(p==1?'بانتظار الهاتف…':'ذكاء اصطناعي'))})},500);
+};
+$('#go').onclick=()=>{beep(600,.15);startMatch()};
+$('#again').onclick=startMatch;
+addEventListener('keydown',e=>{keys[e.key.length>1?e.key:e.key.toLowerCase()]=1;if(e.key===' ')e.preventDefault()});
+addEventListener('keyup',e=>{keys[e.key.length>1?e.key:e.key.toLowerCase()]=0});
+
+function mk(t,i){const f=FORM[i];return{t,i,hx:t?W-f[0]*W:f[0]*W,hy:f[1]*H,x:0,y:0,vx:0,vy:0,fx:t?-1:1,fy:0,cool:0,think:0}}
+function resetPos(){
+  T.forEach(tm=>tm.forEach(p=>{p.x=p.hx;p.y=p.hy;p.vx=p.vy=0;p.fx=p.t?-1:1;p.fy=0;p.cool=0}));
+  ball={x:W/2,y:H/2,vx:0,vy:0};ctrl=[1,1];hs=[{a:0,ch:0},{a:0,ch:0}];
+}
+function startMatch(){
+  T=[0,1].map(t=>[0,1,2,3].map(i=>mk(t,i)));score=[0,0];time=180;state='play';resetPos();
+  show('game');$('#ov').hidden=true;$('#again').hidden=true;CV=$('#cv');cx=CV.getContext('2d');
+  lastT=now();requestAnimationFrame(loop);
+}
+function inp(t){
+  const q=pads[t+1];if(q&&now()-seen[t+1]<2500)return q;
+  if(t==0){return{x:(keys.ArrowRight||keys.d?1:0)-(keys.ArrowLeft||keys.a?1:0),y:(keys.ArrowDown||keys.s?1:0)-(keys.ArrowUp||keys.w?1:0),r:keys.Shift,a:keys.e,b:keys[' ']}}
+  return null;
+}
+function kick(p,dx,dy,pw){const m=Math.hypot(dx,dy)||1;ball.vx=dx/m*pw;ball.vy=dy/m*pw;p.cool=.35;beep(220,.06)}
+function pass(p){
+  let best=null,bs=-9;
+  T[p.t].forEach(q=>{if(q===p||q.i==0)return;const dx=q.x-p.x,dy=q.y-p.y,d=Math.hypot(dx,dy)||1,s=(dx*p.fx+dy*p.fy)/d-d*.0006;if(s>bs){bs=s;best=q}});
+  if(best&&bs>.35){const d=dist(p,best);kick(p,best.x-p.x+best.vx*.3,best.y-p.y+best.vy*.3,Math.min(680,150+d*1.5))}
+  else kick(p,p.fx,p.fy,430);
+}
+function shoot(p,ch){
+  const gx=p.t?0:W,gy=H/2+(Math.random()-.5)*GW*.7;let dx=p.fx,dy=p.fy;
+  const tx=gx-p.x,ty=gy-p.y,td=Math.hypot(tx,ty);
+  if((tx*p.fx+ty*p.fy)/td>.8){dx=(dx+tx/td*2)/3;dy=(dy+ty/td*2)/3}
+  kick(p,dx,dy,420+Math.max(.2,ch)*520);
+}
+function setV(p,tx,ty,sp,dt){const k=Math.min(1,dt*9);p.vx+=(tx*sp-p.vx)*k;p.vy+=(ty*sp-p.vy)*k}
+function step(dt){
+  for(const t of[0,1]){
+    const I=hum[t]=inp(t);
+    if(I){let bi=ctrl[t],bd=1e9;for(let i=1;i<4;i++){const d=dist(T[t][i],ball);if(d<bd){bd=d;bi=i}}
+      if(bd<dist(T[t][ctrl[t]],ball)-30)ctrl[t]=bi}
+  }
+  for(const t of[0,1]){
+    const I=hum[t],tm=T[t],dir=t?-1:1,ownX=t?W:0,oppX=t?0:W;
+    let chaser=null,cd=1e9;
+    tm.forEach(p=>{if(p.i>0&&!(I&&p.i==ctrl[t])){const d=dist(p,ball);if(d<cd){cd=d;chaser=p}}});
+    tm.forEach(p=>{
+      p.cool-=dt;
+      if(I&&p.i==ctrl[t]){
+        let x=I.x||0,y=I.y||0;const m=Math.hypot(x,y);if(m>1){x/=m;y/=m}
+        if(m<.15){x=y=0}
+        setV(p,x,y,190*(I.r?1.4:1),dt);
+        if(m>.2){p.fx=x/Math.max(m,1);p.fy=y/Math.max(m,1);const l=Math.hypot(p.fx,p.fy);p.fx/=l;p.fy/=l}
+        const h=hs[t];
+        if(I.a&&!h.a&&dist(p,ball)<36)pass(p);
+        h.a=!!I.a;
+        if(I.b)h.ch=Math.min(1,h.ch+dt/.9);else if(h.ch>0){if(dist(p,ball)<36)shoot(p,h.ch);h.ch=0}
+      }else if(p.i==0){
+        const ty=Math.max(H/2-GW/2+12,Math.min(H/2+GW/2-12,ball.y)),tx=ownX+dir*42;
+        const dx=tx-p.x,dy=ty-p.y,d=Math.hypot(dx,dy)||1;setV(p,dx/d*Math.min(1,d/20),dy/d*Math.min(1,d/20),175,dt);
+        if(dist(p,ball)<30&&p.cool<=0)kick(p,dir,(ball.y-H/2)*.004,520);
+      }else{
+        let tx,ty,sp=165;
+        if(p===chaser){tx=ball.x+ball.vx*.2;ty=ball.y+ball.vy*.2;sp=175;
+          if(dist(p,ball)<30&&p.cool<=0){
+            const gd=Math.hypot(oppX-p.x,H/2-p.y);p.think-=dt;
+            if(gd<330){kick(p,oppX-p.x,H/2-p.y+(Math.random()-.5)*GW*.8,640)}
+            else if(p.think<=0){p.think=.5+Math.random()*.8;
+              if(Math.random()<.4){const q=tm.filter(o=>o!==p&&o.i>0&&(o.x-p.x)*dir>20)[0];if(q)kick(p,q.x-p.x,q.y-p.y,Math.min(600,150+dist(p,q)*1.4))}}
+            tx=oppX;ty=H/2}
+        }else{tx=p.hx+(ball.x-W/2)*.4;ty=p.hy+(ball.y-H/2)*.35}
+        const dx=tx-p.x,dy=ty-p.y,d=Math.hypot(dx,dy)||1;setV(p,dx/d*Math.min(1,d/25),dy/d*Math.min(1,d/25),sp,dt);
+        if(d>8){p.fx=dx/d;p.fy=dy/d}
+      }
+    });
+  }
+  const all=T[0].concat(T[1]);
+  all.forEach(p=>{p.x=Math.max(PR,Math.min(W-PR,p.x+p.vx*dt));p.y=Math.max(PR,Math.min(H-PR,p.y+p.vy*dt))});
+  for(let i=0;i<8;i++)for(let j=i+1;j<8;j++){const a=all[i],b=all[j],d=dist(a,b);if(d<PR*2&&d>0){const o=(PR*2-d)/2,nx=(a.x-b.x)/d,ny=(a.y-b.y)/d;a.x+=nx*o;a.y+=ny*o;b.x-=nx*o;b.y-=ny*o}}
+  ball.x+=ball.vx*dt;ball.y+=ball.vy*dt;const fr=Math.pow(.42,dt);ball.vx*=fr;ball.vy*=fr;
+  all.forEach(p=>{const d=dist(p,ball);if(d<PR+BR&&p.cool<=0){const nx=(ball.x-p.x)/(d||1),ny=(ball.y-p.y)/(d||1);ball.x=p.x+nx*(PR+BR);ball.y=p.y+ny*(PR+BR);ball.vx=p.vx*1.18+nx*45;ball.vy=p.vy*1.18+ny*45}});
+  if(ball.y<BR){ball.y=BR;ball.vy=Math.abs(ball.vy)*.8}
+  if(ball.y>H-BR){ball.y=H-BR;ball.vy=-Math.abs(ball.vy)*.8}
+  const mouth=Math.abs(ball.y-H/2)<GW/2-4;
+  if(ball.x<BR&&!mouth){ball.x=BR;ball.vx=Math.abs(ball.vx)*.8}
+  if(ball.x>W-BR&&!mouth){ball.x=W-BR;ball.vx=-Math.abs(ball.vx)*.8}
+  if(ball.x<-BR||ball.x>W+BR){const s=ball.x>W?0:1;score[s]++;state='goal';goalT=2.2;msg='هدف! ⚽';beep(880,.5);bc({k:'goal'})}
+}
+function loop(){
+  const t=now(),dt=Math.min(.04,(t-lastT)/1000);lastT=t;
+  if(state==='play'){step(dt);time-=dt;if(time<=0){time=0;state='end';const a=score[0],b=score[1];msg=a>b?'🔵 فاز الأزرق':b>a?'🔴 فاز الأحمر':'تعادل 🤝';beep(500,.6)}}
+  else if(state==='goal'){goalT-=dt;if(goalT<=0){resetPos();state='play'}}
+  draw();
+  if(state!=='menu')requestAnimationFrame(loop);
+}
+function draw(){
+  const w=CV.width=innerWidth,h=CV.height=innerHeight,sc=Math.min(w/(W+2*M),h/(H+TOP+M));
+  cx.setTransform(1,0,0,1,0,0);cx.fillStyle='#0b1d12';cx.fillRect(0,0,w,h);
+  cx.translate((w-(W+2*M)*sc)/2,(h-(H+TOP+M)*sc)/2);cx.scale(sc,sc);
+  cx.font='800 44px system-ui';cx.textAlign='center';cx.fillStyle='#fff';
+  cx.fillText(score[0]+'  -  '+score[1],(W+2*M)/2,52);
+  const mm=Math.floor(time/60),ss=String(Math.floor(time%60)).padStart(2,'0');
+  cx.font='600 22px system-ui';cx.fillText(mm+':'+ss,(W+2*M)/2,80);
+  cx.fillStyle='#60a5fa';cx.beginPath();cx.arc(M+30,48,13,0,7);cx.fill();
+  cx.fillStyle='#f87171';cx.beginPath();cx.arc(W+M-30,48,13,0,7);cx.fill();
+  cx.translate(M,TOP);
+  for(let i=0;i<10;i++){cx.fillStyle=i%2?'#1f6b34':'#1b5e2e';cx.fillRect(i*W/10,0,W/10,H)}
+  cx.strokeStyle='#ffffffcc';cx.lineWidth=3;cx.strokeRect(0,0,W,H);
+  cx.beginPath();cx.moveTo(W/2,0);cx.lineTo(W/2,H);cx.stroke();
+  cx.beginPath();cx.arc(W/2,H/2,70,0,7);cx.stroke();
+  cx.strokeRect(0,H/2-130,150,260);cx.strokeRect(W-150,H/2-130,150,260);
+  cx.fillStyle='#ffffff40';cx.fillRect(-36,H/2-GW/2,36,GW);cx.fillRect(W,H/2-GW/2,36,GW);
+  cx.strokeRect(-36,H/2-GW/2,36,GW);cx.strokeRect(W,H/2-GW/2,36,GW);
+  const col=['#3b82f6','#ef4444'];
+  T.forEach((tm,t)=>tm.forEach(p=>{
+    cx.fillStyle='#0004';cx.beginPath();cx.ellipse(p.x+3,p.y+5,PR,PR*.7,0,0,7);cx.fill();
+    cx.fillStyle=p.i==0?(t?'#fbbf24':'#facc15'):col[t];cx.beginPath();cx.arc(p.x,p.y,PR,0,7);cx.fill();
+    cx.strokeStyle='#fff';cx.lineWidth=2;cx.beginPath();cx.moveTo(p.x,p.y);cx.lineTo(p.x+p.fx*PR,p.y+p.fy*PR);cx.stroke();
+    if(hum[t]&&p.i==ctrl[t]&&p.i>0){cx.strokeStyle='#fff';cx.lineWidth=3;cx.beginPath();cx.arc(p.x,p.y,PR+5,0,7);cx.stroke();
+      const c=hs[t].ch;if(c>0){cx.fillStyle='#000a';cx.fillRect(p.x-24,p.y-PR-18,48,7);cx.fillStyle='#facc15';cx.fillRect(p.x-24,p.y-PR-18,48*c,7)}}
+  }));
+  cx.fillStyle='#0005';cx.beginPath();cx.ellipse(ball.x+2,ball.y+4,BR,BR*.7,0,0,7);cx.fill();
+  cx.fillStyle='#fff';cx.beginPath();cx.arc(ball.x,ball.y,BR,0,7);cx.fill();
+  cx.strokeStyle='#111';cx.lineWidth=1.5;cx.stroke();
+  const ov=$('#ov');ov.hidden=!(state==='goal'||state==='end');$('#ovt').textContent=msg;$('#again').hidden=state!=='end';
+}
+
+/* ============ الهاتف (يد التحكم) ============ */
+let P=0,S={p:0,x:0,y:0,r:0,a:0,b:0},lastSend=0;
+$('#mP').onclick=()=>show('join');
+['j1','j2'].forEach((id,k)=>$('#'+id).onclick=async()=>{
+  const c=$('#ci').value.trim();if(c.length!=4){$('#jerr').textContent='الرمز من 4 أرقام';return}
+  $('#jerr').textContent='جارٍ الاتصال…';
+  try{await joinGame(c,d=>{if(d&&d.k==='goal'&&navigator.vibrate)navigator.vibrate(300)},()=>{$('#st').textContent='انقطع الاتصال – أعد فتح الصفحة'})}catch(e){$('#jerr').textContent=e.message;return}
+  P=k+1;S.p=P;show('pad');$('#st').textContent='متصل ✔ لاعب '+P;
+  try{navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{})}catch(e){}
+  send(true);setInterval(()=>send(true),600);
+  try{await document.documentElement.requestFullscreen();await screen.orientation.lock('landscape')}catch(e){}
+});
+function send(force){const t=now();if(!up||!up.open||!P)return;if(!force&&t-lastSend<40)return;lastSend=t;try{up.send(S)}catch(e){}}
+(function(){
+  const z=$('#zone'),ring=$('#ring'),knob=$('#knob');let id=null,ox=0,oy=0;
+  z.onpointerdown=e=>{id=e.pointerId;z.setPointerCapture(id);ox=e.clientX;oy=e.clientY;const r=z.getBoundingClientRect();
+    ring.style.display=knob.style.display='block';ring.style.left=knob.style.left=(ox-r.left)+'px';ring.style.top=knob.style.top=(oy-r.top)+'px'};
+  z.onpointermove=e=>{if(e.pointerId!==id)return;let dx=e.clientX-ox,dy=e.clientY-oy;const m=Math.hypot(dx,dy),L=65;if(m>L){dx*=L/m;dy*=L/m}
+    S.x=+(dx/L).toFixed(2);S.y=+(dy/L).toFixed(2);const r=z.getBoundingClientRect();knob.style.left=(ox-r.left+dx)+'px';knob.style.top=(oy-r.top+dy)+'px';send()};
+  const end=e=>{if(e.pointerId!==id)return;id=null;S.x=S.y=0;ring.style.display=knob.style.display='none';send(true)};
+  z.onpointerup=z.onpointercancel=end;
+  [['bS','b'],['bP','a'],['bR','r']].forEach(([b,k])=>{const el=$('#'+b);
+    el.onpointerdown=e=>{el.setPointerCapture(e.pointerId);S[k]=1;send(true);navigator.vibrate&&navigator.vibrate(15)};
+    el.onpointerup=el.onpointercancel=()=>{S[k]=0;send(true)}});
+})();
+if(/^#\d{4}$/.test(location.hash)){$('#ci').value=location.hash.slice(1);show('join')}
+</script>
+</body>
+</html>
